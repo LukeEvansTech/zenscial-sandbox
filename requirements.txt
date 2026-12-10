@@ -1,4 +1,4 @@
-zensical==0.1.5
+zensical==0.1.6
 playwright==1.65.3
 pypdf==7.3.1
 reportlab==5.1.3
