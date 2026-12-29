@@ -48,6 +48,7 @@ from playwright.sync_api import sync_playwright
 from pypdf import PdfReader, PdfWriter
 
 import make_pdfs as M
+from page_markers import PageMarkers
 
 
 def compress_with_pikepdf(src) -> tuple[int, int]:
@@ -276,23 +277,14 @@ def main() -> None:
         page_texts = [(pg.extract_text() or "") for pg in body_reader.pages]
         total = len(page_texts)
 
-        misses: list[str] = []
-
-        def find_page(token: str) -> int:
-            for n, txt in enumerate(page_texts):
-                if token in txt:
-                    return n + 1
-            misses.append(token)  # fall back to 1, but say so — silent = wrong TOC
-            return 1
-
-        head_page = {r["number"]: find_page(f"§H:{r['number']}§")
+        # The cover has no number: it is always page 1 of the body.
+        markers = PageMarkers(page_texts, "zensical-manual")
+        head_page = {r["number"]: markers.heading(r["number"])
                      for r in records if r["number"]}
-        toc_entries = [(kind, number, title, (1 if kind == "cover" else head_page.get(number, 1)))
+        toc_entries = [(kind, number, title, (1 if kind == "cover" else head_page[number]))
                        for (kind, number, title) in toc_pre]
-        fig_entries = [(n, cap, find_page(f"Figure {n}.")) for (n, cap) in fig_pre]
-        if misses:
-            print(f"  WARNING: {len(misses)} marker(s) not found in the rendered text "
-                  f"layer (TOC entries default to page 1): {misses[:8]}")
+        fig_entries = [(n, cap, markers.figure(n)) for (n, cap) in fig_pre]
+        markers.require_all()  # before anything is written to pdfs/
 
         # Front matter (rendered through the same themed pipeline as make_pdfs).
         head_fm = M.theme_head()
@@ -320,7 +312,7 @@ def main() -> None:
     body_at = add(body_reader)
 
     # Running header + page/total footer, using exact per-page chapter ranges.
-    starts = sorted((1 if r["is_cover"] else head_page.get(r["number"], 1), r["chapter"])
+    starts = sorted((1 if r["is_cover"] else head_page[r["number"]], r["chapter"])
                     for r in records)
     chapters = [""] * total
     for k, (sp, ch) in enumerate(starts):
@@ -339,7 +331,7 @@ def main() -> None:
     writer.add_outline_item("Table of Figures", tof_at)
     section_parent = None
     for r in records:
-        pg = 1 if r["is_cover"] else head_page.get(r["number"], 1)
+        pg = 1 if r["is_cover"] else head_page[r["number"]]
         idx = body_at + pg - 1
         label = f'{r["number"]} {r["short"]}'.strip()
         if r["is_cover"]:

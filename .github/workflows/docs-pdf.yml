@@ -88,14 +88,12 @@ jobs:
           path: pdfs/vol*.pdf
           if-no-files-found: error
 
+      # Stages a draft with every PDF, verifies it, then switches "latest" over.
+      # The previous release is only deleted once its replacement is live.
       - name: Publish/refresh the "latest" Release with the PDFs
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release delete latest --cleanup-tag --yes 2>/dev/null || true
-          gh release create latest pdfs/zensical-manual.pdf pdfs/vol*.pdf \
-            --title "Latest docs PDFs" \
-            --notes "Auto-generated from ${{ github.sha }} on $(date -u +%Y-%m-%dT%H:%MZ). zensical-manual.pdf is the whole site as one document; vol1..volN are one standalone document per section."
+        run: python publish_release.py
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1

@@ -41,6 +41,7 @@ from pypdf import PdfReader, PdfWriter
 
 import make_pdfs as M
 import make_pdfs_single as S
+from page_markers import PageMarkers
 
 
 def group_volumes(manifest: list[dict]) -> list[dict]:
@@ -175,29 +176,23 @@ def render_volume(pw_page, port: int, base: str, vol: dict, site_url: str,
     body_reader = PdfReader(io.BytesIO(body_bytes))
     page_texts = [(pg.extract_text() or "") for pg in body_reader.pages]
     total = len(page_texts)
-    misses: list[str] = []
 
-    def find_page(token: str) -> int:
-        for n, txt in enumerate(page_texts):
-            if token in txt:
-                return n + 1
-        misses.append(token)
-        return 1
-
-    head_page = {h["number"]: find_page(f"§H:{h['number']}§")
-                 for r in records for h in r["headings"]}
+    # Every doc-page's own number is required even if its h1 never made it into
+    # `headings` (otherwise a page without one would go unnoticed).
+    markers = PageMarkers(page_texts, f"vol{num}")
+    numbers = dict.fromkeys(n for r in records
+                            for n in (r["number"], *(h["number"] for h in r["headings"])))
+    head_page = {n: markers.heading(n) for n in numbers}
     toc_entries: list[tuple[str, str, str, int]] = []
     for r in records:
         toc_entries.append(("section", r["number"], r["short"],
-                            head_page.get(r["number"], 1)))
+                            head_page[r["number"]]))
         for h in r["headings"]:
             if h["tag"] == "h2":
                 toc_entries.append(("page", h["number"], h["text"],
-                                    head_page.get(h["number"], 1)))
-    fig_entries = [(n, cap, find_page(f"Figure {n}.")) for (n, cap) in fig_pre]
-    if misses:
-        print(f"  WARNING: vol{num}: {len(misses)} marker(s) not found in the "
-              f"rendered text layer (entries default to page 1): {misses[:8]}")
+                                    head_page[h["number"]]))
+    fig_entries = [(n, cap, markers.figure(n)) for (n, cap) in fig_pre]
+    markers.require_all()  # before this volume is written to pdfs/
 
     # Front matter through the same themed pipeline.
     title_pdf = M.render_html_to_pdf(
@@ -223,7 +218,7 @@ def render_volume(pw_page, port: int, base: str, vol: dict, site_url: str,
     body_at = add(body_reader)
 
     # Running header: the current top-level section of THIS volume.
-    starts = sorted((head_page.get(r["number"], 1), f'{r["number"]} {r["short"]}')
+    starts = sorted((head_page[r["number"]], f'{r["number"]} {r["short"]}')
                     for r in records)
     chapters = [""] * total
     for k, (sp, ch) in enumerate(starts):
@@ -242,13 +237,13 @@ def render_volume(pw_page, port: int, base: str, vol: dict, site_url: str,
     writer.add_outline_item("Table of Contents", toc_at)
     writer.add_outline_item("Table of Figures", tof_at)
     for r in records:
-        idx = body_at + head_page.get(r["number"], 1) - 1
+        idx = body_at + head_page[r["number"]] - 1
         parent = writer.add_outline_item(f'{r["number"]} {r["short"]}', idx)
         for h in r["headings"]:
             if h["tag"] == "h2":
                 writer.add_outline_item(
                     f'{h["number"]} {h["text"]}',
-                    body_at + head_page.get(h["number"], 1) - 1, parent=parent)
+                    body_at + head_page[h["number"]] - 1, parent=parent)
 
     out = M.OUT / f"vol{num}.pdf"
     with open(out, "wb") as f:

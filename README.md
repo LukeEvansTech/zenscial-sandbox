@@ -24,7 +24,7 @@ On every push to `main`:
    - **page-break hygiene** so headings stay with their content and figures / code / admonitions don't split across a page — from its `_paging.scss` `@media print` rules.
 3. **Generate the volume documents** with `make_pdfs_volumes.py`: the same single-render recipe run once per section → `vol1.pdf` … `volN.pdf`.
 4. **Publish** `site/` to GitHub Pages, with the merged PDF copied in as `/manual.pdf` (the home page's **Download PDF** button) and the volumes under `/volumes/` (a **Download this volume** button on every section index).
-5. **Deliver the PDFs** as **build artifacts** and attached to a **"latest" Release** (manual + all volumes).
+5. **Deliver the PDFs** as **build artifacts** and attached to a **"latest" Release** (manual + all volumes). `publish_release.py` stages the full set as a draft and verifies it before switching, so a failed upload leaves the previous release in place.
 
 ## What renders in the PDF, and the caveats
 
@@ -54,6 +54,7 @@ PDF_SITE_URL=https://…/  .venv/bin/python make_pdfs_single.py  # retarget outb
 FIT_WIDE_TABLES=1        .venv/bin/python make_pdfs_single.py  # fit wide tables
 PDF_LIMIT=6              .venv/bin/python make_pdfs_single.py  # quick smoke on first 6 pages
 PDF_VOLUME=11            .venv/bin/python make_pdfs_volumes.py # build just one volume (smoke test)
+PDF_ALLOW_MISSING_MARKERS=1 .venv/bin/python make_pdfs_single.py # warn instead of failing on lost markers
 .venv/bin/python make_pdfs.py           # the per-page reference pipeline (same output path)
 ```
 
@@ -66,8 +67,12 @@ PDF_VOLUME=11            .venv/bin/python make_pdfs_volumes.py # build just one 
 | `gen_site.py` | regenerates `docs/` (seeded random content — regeneration reproduces the committed copy byte-for-byte) |
 | `make_pdfs_single.py` | **the production build→PDF pipeline**: single-document render (Playwright + pypdf + reportlab + pikepdf) — see below |
 | `make_pdfs_volumes.py` | **the per-volume pipeline**: the single-render recipe scoped to one section per document → `vol1.pdf` … `volN.pdf` — see below |
+| `page_markers.py` | marker → page lookup shared by both pipelines; fails on unresolved markers |
+| `publish_release.py` | stages, verifies and switches the "latest" Release (run by CI only) |
+| `tests/` | offline regression tests: `.venv/bin/python -m unittest discover -s tests` |
 | `make_pdfs.py` | the per-page **reference implementation** (prints each page, merges, Ghostscript-compresses); shared helpers live here and the other two pipelines import them |
 | `.github/workflows/docs-pdf.yml` | the end-to-end CI pipeline (runs both PDF pipelines) |
+| `.github/workflows/tests.yml` | runs the tests on pull requests (read-only, publishes nothing) |
 
 ## The single-document render (`make_pdfs_single.py`) — why it won
 
@@ -87,7 +92,7 @@ Production hardening applied at promotion (2026-07-08):
 
 - **No dead localhost links** — anything still pointing at the local render server after cross-page links become anchors (e.g. the cover's Download button) is retargeted at the published site via `PDF_SITE_URL`; a warning fires if the env is unset and such links exist.
 - **Collapsible (`???`) admonitions are forced open** before extraction — print can't click, so collapsed content would otherwise be silently lost.
-- **Marker misses warn loudly** — a heading/figure marker not found in the rendered text layer used to silently map to page 1; now it prints a CI-visible warning.
+- **Marker misses fail the build** — a heading/figure marker not found in the rendered text layer would map to page 1 and ship wrong contents and bookmarks, so both pipelines stop before writing the document. `PDF_ALLOW_MISSING_MARKERS=1` downgrades this to a warning for local experiments.
 - **Crash-safe temp file** — the combined HTML doc is written inside `site/` (which publishes to Pages), so it's removed in a `finally`, not only on success.
 
 ## The per-volume render (`make_pdfs_volumes.py`) — the site as a document set
