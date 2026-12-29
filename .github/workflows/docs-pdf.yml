@@ -21,7 +21,9 @@ permissions:
   id-token: write # OIDC token required by deploy-pages
 
 concurrency:
-  group: docs-pdf-${{ github.ref }}
+  # Manual builds and main share the same release and recovery drafts.
+  # A second publisher would mistake the first one's upload for an abandoned draft.
+  group: docs-pdf-latest
   cancel-in-progress: false
 
 jobs:
