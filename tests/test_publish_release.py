@@ -220,6 +220,22 @@ class GhApiTests(unittest.TestCase):
             with self.assertRaisesRegex(P.PublishError, "HTTP 502"):
                 P.gh_api("GET", "repos/o/r/releases")
 
+    def test_pages_of_a_list_are_joined(self):
+        with mock.patch.object(P.subprocess, "run", return_value=mock.Mock(
+                returncode=0, stdout='[[{"id": 1}, {"id": 2}], [{"id": 3}]]')) as run:
+            self.assertEqual(P.gh_api("GET", "x"), [{"id": 1}, {"id": 2}, {"id": 3}])
+        self.assertEqual(run.call_args.args[0][-2:], ["--paginate", "--slurp"])
+
+    def test_recover_option_needs_no_pdfs(self):
+        env = {"GITHUB_SHA": "abc", "GITHUB_REPOSITORY": "o/r"}
+        with mock.patch.dict(P.os.environ, env), \
+                mock.patch.object(P.sys, "argv", ["publish_release.py", "--recover"]), \
+                mock.patch.object(P, "expected_files") as files, \
+                mock.patch.object(P.Publisher, "recover") as recover:
+            P.main()
+        recover.assert_called_once_with()
+        files.assert_not_called()
+
     def test_json_body_goes_to_stdin(self):
         with mock.patch.object(P.subprocess, "run", return_value=mock.Mock(
                 returncode=0, stdout='{"id": 1}')) as run:

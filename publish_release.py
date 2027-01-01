@@ -7,7 +7,8 @@
   4. clean up move the `latest` tag to this commit, delete the old release
 
 A failure in 1-2 never touches the published release. A failure in 3 puts it
-back; if the runner dies there, the next run restores it before staging. The
+back; if the runner dies there, the next run restores it before building (the
+workflow calls this script with --recover first) and again before staging. The
 old release is deleted only once its replacement is live.
 
 GitHub cannot swap two releases atomically, so the download is unavailable for
@@ -47,11 +48,14 @@ def gh_api(method: str, endpoint: str, body: dict | None = None,
         cmd += ["--input", "-"]
         stdin = json.dumps(body)
     elif method == "GET":
-        cmd.append("--paginate")
+        cmd += ["--paginate", "--slurp"]  # one array of pages, flattened below
     done = subprocess.run(cmd, input=stdin, capture_output=True, text=True)
     if done.returncode:
         raise PublishError(f"{method} {endpoint} failed: {done.stderr.strip()}")
-    return json.loads(done.stdout) if done.stdout.strip() else None
+    result = json.loads(done.stdout) if done.stdout.strip() else None
+    if method == "GET":  # every GET here reads a list
+        return [item for page in result or [] for item in page]
+    return result
 
 
 def expected_files(manifest: Path, pdf_dir: Path) -> list[Path]:
@@ -177,6 +181,12 @@ class Publisher:
 
 def main() -> None:
     sha = os.environ["GITHUB_SHA"]
+    if sys.argv[1:] == ["--recover"]:
+        try:
+            Publisher(os.environ["GITHUB_REPOSITORY"], sha).recover()
+        except PublishError as e:
+            sys.exit(f"::error::{e}")
+        return
     stamp = time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime())
     try:
         files = expected_files(ROOT / "docs" / "manifest.json", ROOT / "pdfs")
