@@ -21,7 +21,9 @@ permissions:
   id-token: write # OIDC token required by deploy-pages
 
 concurrency:
-  group: docs-pdf-${{ github.ref }}
+  # Manual builds and main share the same release and recovery drafts.
+  # A second publisher would mistake the first one's upload for an abandoned draft.
+  group: docs-pdf-latest
   cancel-in-progress: false
 
 jobs:
@@ -30,6 +32,13 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # First, so that a build that fails below cannot keep the last good release
+      # hidden after a run that died while switching releases.
+      - name: Restore the "latest" Release if the previous run was interrupted
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 publish_release.py --recover
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -88,14 +97,12 @@ jobs:
           path: pdfs/vol*.pdf
           if-no-files-found: error
 
+      # Stages a draft with every PDF, verifies it, then switches "latest" over.
+      # The previous release is only deleted once its replacement is live.
       - name: Publish/refresh the "latest" Release with the PDFs
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release delete latest --cleanup-tag --yes 2>/dev/null || true
-          gh release create latest pdfs/zensical-manual.pdf pdfs/vol*.pdf \
-            --title "Latest docs PDFs" \
-            --notes "Auto-generated from ${{ github.sha }} on $(date -u +%Y-%m-%dT%H:%MZ). zensical-manual.pdf is the whole site as one document; vol1..volN are one standalone document per section."
+        run: python publish_release.py
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
